@@ -35,12 +35,18 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
     );
   }
 
+  /// 先选所在文件夹（获得该文件夹读写权限），再选文件；这样可直接覆盖，无需保存对话框
   Future<void> _pickConvertFile() async {
+    final dir = await FilePicker.platform.getDirectoryPath(
+      dialogTitle: '选择要转换的文件所在文件夹（选完后将获得该文件夹读写权限，可直接覆盖）',
+    );
+    if (dir == null || dir.isEmpty) return;
     final result = await FilePicker.platform.pickFiles(
       type: FileType.any,
       withData: false,
       allowMultiple: false,
-      dialogTitle: '选择要转换编码的文件',
+      dialogTitle: '选择要转换的文件',
+      initialDirectory: dir,
     );
     final path = result?.files.singleOrNull?.path;
     if (path == null || path.isEmpty) return;
@@ -50,20 +56,25 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
       _previewResult = null;
       _convertResult = null;
     });
-    _showSnack('已选择: ${p.basename(path)}');
+    _showSnack('已选择: ${p.basename(path)}（已获该文件夹写入权限，可直接覆盖）');
   }
 
-  /// 通过保存对话框选择输出路径，macOS 下可授权写入权限
+  /// 选择另存为路径；若已用「选择文件」选过（保存对话框）则已有写入权限，可不选
   Future<void> _pickOutputPath() async {
     if (_convertFilePath == null) {
       _showSnack('请先选择要转换的文件');
       return;
     }
-    final suggestedName =
-        '${p.basenameWithoutExtension(_convertFilePath!)}.converted${p.extension(_convertFilePath!)}';
+    final initialDir = p.dirname(_convertFilePath!);
+    final suggestedName = _outputPath == null
+        ? p.basename(_convertFilePath!)
+        : '${p.basenameWithoutExtension(_convertFilePath!)}.converted${p.extension(_convertFilePath!)}';
     final path = await FilePicker.platform.saveFile(
-      dialogTitle: '选择转换后文件的保存位置',
+      dialogTitle: _outputPath == null
+          ? '选择保存位置以覆盖原文件（已预填原目录与文件名，直接点保存即可）'
+          : '选择转换后文件的保存位置',
       fileName: suggestedName,
+      initialDirectory: initialDir,
     );
     if (path == null || path.isEmpty) return;
     setState(() {
@@ -221,6 +232,16 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
                 ),
               ],
             ),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '点「选择文件」先选所在文件夹（获得写入权限），再选具体文件，即可直接覆盖原文件。',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                maxLines: 2,
+              ),
+            ),
           ],
         ),
       ),
@@ -247,7 +268,7 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
                   child: Text(
                     _outputPath != null
                         ? _outputPath!
-                        : '未选择（将保存到源文件同目录，macOS 下建议选择以授权写入）',
+                        : '未选择（将直接覆盖原文件）',
                     style: Theme.of(context).textTheme.bodyMedium,
                     overflow: TextOverflow.ellipsis,
                     maxLines: 2,
@@ -261,6 +282,17 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
                 ),
               ],
             ),
+            if (_outputPath == null && _convertFilePath != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  '未选时将覆盖原文件。若提示无写入权限：点「选择保存位置」→ 弹窗已预填原目录与文件名，直接点保存后再点「确认转换」即可覆盖。',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                  maxLines: 3,
+                ),
+              ),
           ],
         ),
       ),

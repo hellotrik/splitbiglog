@@ -18,8 +18,11 @@ class SplitTabPage extends StatefulWidget {
 class _SplitTabPageState extends State<SplitTabPage> {
   String? _selectedPath;
   String? _outputDir;
+  /// 指定输出文件夹时，分片保存到该子目录下，默认 splitout，可修改
+  final TextEditingController _splitOutSubdirController =
+      TextEditingController(text: 'splitout');
   SplitMode _mode = SplitMode.bySizeMb;
-  final TextEditingController _valueController = TextEditingController(text: '100');
+  final TextEditingController _valueController = TextEditingController(text: '5');
   bool _running = false;
   double _progress = 0;
   int _partIndex = 0;
@@ -28,7 +31,16 @@ class _SplitTabPageState extends State<SplitTabPage> {
   @override
   void dispose() {
     _valueController.dispose();
+    _splitOutSubdirController.dispose();
     super.dispose();
+  }
+
+  /// 子目录名：去除首尾空白和路径分隔符，空则返回 splitout
+  String _getSplitOutSubdir() {
+    final s = _splitOutSubdirController.text
+        .trim()
+        .replaceAll(RegExp(r'[/\\]'), '');
+    return s.isEmpty ? 'splitout' : s;
   }
 
   void _showSnack(String msg) {
@@ -82,11 +94,14 @@ class _SplitTabPageState extends State<SplitTabPage> {
       _result = null;
     });
 
+    final effectiveOutputDir = _outputDir != null
+        ? p.join(_outputDir!, _getSplitOutSubdir())
+        : null;
     final result = await splitLogFile(
       inputPath: _selectedPath!,
       mode: _mode,
       value: value,
-      outputDir: _outputDir,
+      outputDir: effectiveOutputDir,
       onProgress: (bytesRead, totalBytes, partIndex) {
         if (!mounted) return;
         setState(() {
@@ -226,6 +241,25 @@ class _SplitTabPageState extends State<SplitTabPage> {
                 ),
               ],
             ),
+            if (_outputDir != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                '子目录名（分片保存到该子目录下，避免与文件夹内旧文件混在一起）',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _splitOutSubdirController,
+                decoration: const InputDecoration(
+                  labelText: '子目录名',
+                  border: OutlineInputBorder(),
+                  hintText: 'splitout',
+                ),
+                enabled: !_running,
+              ),
+            ],
           ],
         ),
       ),

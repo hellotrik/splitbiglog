@@ -216,7 +216,7 @@ Future<EncodingPreviewResult> previewEncodingConversion({
 }
 
 /// 将 [inputPath] 从原编码 [sourceEncodingName] 转为目标编码 [targetEncodingName]，写入 [outputPath]。
-/// [outputPath] 为空时在源文件同目录生成，文件名加后缀 .converted。
+/// [outputPath] 为空时先写临时文件，再删除原文件并重命名，即覆盖原文件。
 /// 大文件采用分块读取、按多字节边界缓冲，避免截断字符；[onProgress] 报告已读/总/已写。
 Future<EncodingConvertResult> convertFileEncoding({
   required String inputPath,
@@ -233,34 +233,56 @@ Future<EncodingConvertResult> convertFileEncoding({
     );
   }
   final totalBytes = await file.length();
-  final outPath = outputPath ??
-      p.join(
-        p.dirname(inputPath),
-        '${p.basenameWithoutExtension(inputPath)}.converted${p.extension(inputPath)}',
-      );
+  final bool outputSameAsInput = outputPath != null &&
+      outputPath.isNotEmpty &&
+      p.normalize(p.absolute(outputPath)) == p.normalize(p.absolute(inputPath));
+  final bool overwriteOriginal =
+      outputPath == null || outputPath.isEmpty || outputSameAsInput;
+  final String outPath;
+  if (overwriteOriginal) {
+    outPath = p.join(
+      p.dirname(inputPath),
+      '${p.basename(inputPath)}.converted.tmp',
+    );
+  } else {
+    outPath = outputPath;
+  }
   final sourceEntry = _getEntryByName(sourceEncodingName);
   final targetEntry = _getEntryByName(targetEncodingName);
   final carrySize = sourceEntry.maxBytesPerChar;
   try {
     // 先 await 打开输出文件，使 PathAccessException 在本次 try 内抛出并被捕获（openWrite 的打开是异步的会漏掉）
     final outFile = await File(outPath).open(mode: FileMode.write);
+    int bytesRead = 0;
+    int bytesWritten = 0;
     try {
-      var bytesRead = 0;
-      var bytesWritten = 0;
       List<int> carry = [];
       await for (final chunk in file.openRead()) {
         final withCarry = [...carry, ...chunk];
-        final decodeEnd = withCarry.length - carrySize;
+        int decodeEnd = withCarry.length - carrySize;
         if (decodeEnd <= 0) {
           carry = withCarry;
           bytesRead += chunk.length;
           onProgress?.call(bytesRead, totalBytes, bytesWritten);
           continue;
         }
-        final toDecode = withCarry.sublist(0, decodeEnd);
+        // 多字节编码（如 GBK）可能在边界处截断字符，导致 FormatException；解码失败则少解一字节并入 carry 重试
+        String decoded;
+        while (true) {
+          final toDecode = withCarry.sublist(0, decodeEnd);
+          try {
+            decoded = sourceEntry.decodeBytes(toDecode);
+            break;
+          } catch (e) {
+            if ((e is FormatException || e is Exception) && decodeEnd > 0) {
+              decodeEnd--;
+            } else {
+              rethrow;
+            }
+          }
+        }
         carry = withCarry.sublist(decodeEnd);
         bytesRead += chunk.length;
-        final decoded = sourceEntry.decodeBytes(toDecode);
         final encoded = targetEntry.encodeString(decoded);
         await outFile.writeFrom(encoded);
         bytesWritten += encoded.length;
@@ -272,25 +294,35 @@ Future<EncodingConvertResult> convertFileEncoding({
         await outFile.writeFrom(encoded);
         bytesWritten += encoded.length;
       }
-      return EncodingConvertResult(
-        success: true,
-        outputPath: outPath,
-        bytesRead: bytesRead,
-        bytesWritten: bytesWritten,
-      );
     } finally {
       await outFile.close();
     }
-  } on PathAccessException catch (e) {
+    if (overwriteOriginal) {
+      await File(inputPath).delete();
+      await File(outPath).rename(inputPath);
+      return EncodingConvertResult(
+        success: true,
+        outputPath: inputPath,
+        bytesRead: bytesRead,
+        bytesWritten: bytesWritten,
+      );
+    }
+    return EncodingConvertResult(
+      success: true,
+      outputPath: outPath,
+      bytesRead: bytesRead,
+      bytesWritten: bytesWritten,
+    );
+  } on PathAccessException catch (_) {
     return EncodingConvertResult(
       success: false,
-      errorMessage: '无写入权限 (${e.message})。请通过「选择保存位置」指定可写路径（macOS 需通过保存对话框授权）。',
+      errorMessage: '覆盖原文件需要该目录的写入权限。请点击「选择保存位置」，在弹窗里选到原文件所在文件夹、文件名填原文件名（如 xxx.log），点保存后再点「确认转换」即可覆盖。',
     );
   } on FileSystemException catch (e) {
     if (e.osError?.errorCode == 1) {
       return EncodingConvertResult(
         success: false,
-        errorMessage: '无写入权限 (Operation not permitted)。请通过「选择保存位置」指定可写路径（macOS 需通过保存对话框授权）。',
+        errorMessage: '覆盖原文件需要该目录的写入权限。请点击「选择保存位置」，在弹窗里选到原文件所在文件夹、文件名填原文件名（如 xxx.log），点保存后再点「确认转换」即可覆盖。',
       );
     }
     return EncodingConvertResult(

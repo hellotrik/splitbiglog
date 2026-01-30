@@ -34,7 +34,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('大日志切割'),
+        title: const Text('大日如来咒'),
         centerTitle: true,
         bottom: TabBar(
           controller: _tabController,

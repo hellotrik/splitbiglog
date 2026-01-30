@@ -51,6 +51,9 @@ Future<SplitResult> splitLogFile({
 
   final totalBytes = await file.length();
   final outDir = outputDir ?? p.dirname(inputPath);
+  if (outputDir != null) {
+    await Directory(outDir).create(recursive: true);
+  }
   final baseName = p.basenameWithoutExtension(inputPath);
   final ext = p.extension(inputPath);
 

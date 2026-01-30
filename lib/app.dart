@@ -10,7 +10,7 @@ class SplitBiglogApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: '大日志切割',
+      title: '大日如来咒',
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
