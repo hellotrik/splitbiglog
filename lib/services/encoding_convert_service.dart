@@ -29,6 +29,30 @@ typedef EncodingConvertProgressCallback = void Function(
   int bytesWritten,
 );
 
+/// 批量转换结果：成功数、失败数、输出路径列表、失败项（输入路径 + 错误信息）
+class BatchConvertResult {
+  const BatchConvertResult({
+    required this.successCount,
+    required this.failCount,
+    this.outputPaths = const [],
+    this.failures = const [],
+  });
+
+  final int successCount;
+  final int failCount;
+  final List<String> outputPaths;
+  final List<({String inputPath, String errorMessage})> failures;
+}
+
+/// 根据公式生成输出文件名。[formula] 中 {name} 替换为不含扩展名的原名，{ext} 替换为扩展名（含点，如 .log）。
+/// 默认公式为 "{name}.converted{ext}"。
+String formatOutputFileName(String baseNameWithoutExt, String extension, String formula) {
+  final ext = extension.startsWith('.') ? extension : '.$extension';
+  return formula
+      .replaceAll(RegExp(r'\{name\}', caseSensitive: false), baseNameWithoutExt)
+      .replaceAll(RegExp(r'\{ext\}', caseSensitive: false), ext);
+}
+
 /// 预览结果：原编码预览文本、目标编码预览文本、取样字节数、目标取样字节数
 class EncodingPreviewResult {
   const EncodingPreviewResult({

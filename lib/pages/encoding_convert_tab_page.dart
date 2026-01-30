@@ -1,10 +1,15 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../services/encoding_convert_service.dart';
 
-/// 文本编码转换页：选择文件、原/目标编码、预览、确认转换
+/// 输出模式：覆盖原文件 或 输出到目标目录（子目录+文件名公式）
+enum _OutputMode { overwriteOriginal, targetDirectory }
+
+/// 文本编码转换页：单文件/批量、原/目标编码、覆盖或输出到目标目录、预览、确认转换
 class EncodingConvertTabPage extends StatefulWidget {
   const EncodingConvertTabPage({super.key, this.selectedPathFromSplitTab});
 
@@ -16,9 +21,14 @@ class EncodingConvertTabPage extends StatefulWidget {
 }
 
 class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
-  String? _convertFilePath;
-  /// 用户通过「选择保存位置」选定的输出路径，避免 macOS 无写入权限
+  /// 待转换文件列表，支持单文件或批量
+  List<String> _convertFilePaths = [];
+  /// 单文件时用户指定的保存路径（覆盖时可为空）
   String? _outputPath;
+  _OutputMode _outputMode = _OutputMode.overwriteOriginal;
+  String? _outputDir;
+  final TextEditingController _outputSubdirController = TextEditingController(text: 'converted');
+  final TextEditingController _outputFormulaController = TextEditingController(text: '{name}.converted{ext}');
   String _sourceEncodingDisplay = 'GBK / GB2312';
   String _targetEncodingDisplay = 'UTF-8';
   EncodingPreviewResult? _previewResult;
@@ -26,8 +36,17 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
   int _convertBytesRead = 0;
   int? _convertTotalBytes;
   int _convertBytesWritten = 0;
+  int _convertCurrentIndex = 0;
   EncodingConvertResult? _convertResult;
+  BatchConvertResult? _batchResult;
   static final List<String> _encodingNames = getSupportedEncodingDisplayNames();
+
+  @override
+  void dispose() {
+    _outputSubdirController.dispose();
+    _outputFormulaController.dispose();
+    super.dispose();
+  }
 
   void _showSnack(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -35,7 +54,7 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
     );
   }
 
-  /// 先选所在文件夹（获得该文件夹读写权限），再选文件；这样可直接覆盖，无需保存对话框
+  /// 先选所在文件夹（获得读写权限），再选单个文件
   Future<void> _pickConvertFile() async {
     final dir = await FilePicker.platform.getDirectoryPath(
       dialogTitle: '选择要转换的文件所在文件夹（选完后将获得该文件夹读写权限，可直接覆盖）',
@@ -51,24 +70,51 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
     final path = result?.files.singleOrNull?.path;
     if (path == null || path.isEmpty) return;
     setState(() {
-      _convertFilePath = path;
+      _convertFilePaths = [path];
       _outputPath = null;
       _previewResult = null;
       _convertResult = null;
+      _batchResult = null;
     });
     _showSnack('已选择: ${p.basename(path)}（已获该文件夹写入权限，可直接覆盖）');
   }
 
-  /// 选择另存为路径；若已用「选择文件」选过（保存对话框）则已有写入权限，可不选
+  /// 先选所在文件夹（获得读写权限），再选多个文件，支持批量转换
+  Future<void> _pickConvertFilesBatch() async {
+    final dir = await FilePicker.platform.getDirectoryPath(
+      dialogTitle: '选择要转换的文件所在文件夹（选完后将获得该文件夹读写权限）',
+    );
+    if (dir == null || dir.isEmpty) return;
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.any,
+      withData: false,
+      allowMultiple: true,
+      dialogTitle: '选择要转换的文件（可多选）',
+      initialDirectory: dir,
+    );
+    final paths = result?.files.map((e) => e.path).where((path) => path != null && path.isNotEmpty).cast<String>().toList() ?? [];
+    if (paths.isEmpty) return;
+    setState(() {
+      _convertFilePaths = paths;
+      _outputPath = null;
+      _previewResult = null;
+      _convertResult = null;
+      _batchResult = null;
+    });
+    _showSnack('已选择 ${paths.length} 个文件');
+  }
+
+  /// 单文件时选择另存为路径
   Future<void> _pickOutputPath() async {
-    if (_convertFilePath == null) {
+    if (_convertFilePaths.isEmpty) {
       _showSnack('请先选择要转换的文件');
       return;
     }
-    final initialDir = p.dirname(_convertFilePath!);
+    final firstPath = _convertFilePaths.first;
+    final initialDir = p.dirname(firstPath);
     final suggestedName = _outputPath == null
-        ? p.basename(_convertFilePath!)
-        : '${p.basenameWithoutExtension(_convertFilePath!)}.converted${p.extension(_convertFilePath!)}';
+        ? p.basename(firstPath)
+        : '${p.basenameWithoutExtension(firstPath)}.converted${p.extension(firstPath)}';
     final path = await FilePicker.platform.saveFile(
       dialogTitle: _outputPath == null
           ? '选择保存位置以覆盖原文件（已预填原目录与文件名，直接点保存即可）'
@@ -80,6 +126,7 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
     setState(() {
       _outputPath = path;
       _convertResult = null;
+      _batchResult = null;
     });
     _showSnack('保存位置: ${p.basename(path)}');
   }
@@ -90,21 +137,23 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
       return;
     }
     setState(() {
-      _convertFilePath = widget.selectedPathFromSplitTab;
+      _convertFilePaths = [widget.selectedPathFromSplitTab!];
       _previewResult = null;
       _convertResult = null;
+      _batchResult = null;
     });
     _showSnack('已使用: ${p.basename(widget.selectedPathFromSplitTab!)}');
   }
 
   Future<void> _runPreview() async {
-    if (_convertFilePath == null) {
+    if (_convertFilePaths.isEmpty) {
       _showSnack('请先选择要转换的文件');
       return;
     }
     setState(() => _previewResult = null);
+    final firstPath = _convertFilePaths.first;
     final result = await previewEncodingConversion(
-      filePath: _convertFilePath!,
+      filePath: firstPath,
       sourceEncodingName: getEncodingNameByDisplayName(_sourceEncodingDisplay),
       targetEncodingName: getEncodingNameByDisplayName(_targetEncodingDisplay),
     );
@@ -116,8 +165,12 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
   }
 
   Future<void> _runConvert() async {
-    if (_convertFilePath == null) {
+    if (_convertFilePaths.isEmpty) {
       _showSnack('请先选择要转换的文件');
+      return;
+    }
+    if (_outputMode == _OutputMode.targetDirectory && (_outputDir == null || _outputDir!.isEmpty)) {
+      _showSnack('请选择目标目录');
       return;
     }
     setState(() {
@@ -125,31 +178,85 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
       _convertBytesRead = 0;
       _convertTotalBytes = null;
       _convertBytesWritten = 0;
+      _convertCurrentIndex = 0;
       _convertResult = null;
+      _batchResult = null;
     });
-    final result = await convertFileEncoding(
-      inputPath: _convertFilePath!,
-      sourceEncodingName: getEncodingNameByDisplayName(_sourceEncodingDisplay),
-      targetEncodingName: getEncodingNameByDisplayName(_targetEncodingDisplay),
-      outputPath: _outputPath,
-      onProgress: (bytesRead, totalBytes, bytesWritten) {
-        if (!mounted) return;
-        setState(() {
-          _convertBytesRead = bytesRead;
-          _convertTotalBytes = totalBytes;
-          _convertBytesWritten = bytesWritten;
-        });
-      },
-    );
+    final sourceName = getEncodingNameByDisplayName(_sourceEncodingDisplay);
+    final targetName = getEncodingNameByDisplayName(_targetEncodingDisplay);
+    final subdir = _outputSubdirController.text.trim().replaceAll(RegExp(r'[/\\]'), '').isEmpty
+        ? 'converted'
+        : _outputSubdirController.text.trim().replaceAll(RegExp(r'[/\\]'), '');
+    final formula = _outputFormulaController.text.trim().isEmpty
+        ? '{name}.converted{ext}'
+        : _outputFormulaController.text.trim();
+    final outputPaths = <String>[];
+    final failures = <({String inputPath, String errorMessage})>[];
+
+    String? outDir;
+    if (_outputMode == _OutputMode.targetDirectory && _outputDir != null) {
+      outDir = p.join(_outputDir!, subdir);
+      await Directory(outDir).create(recursive: true);
+    }
+    for (var i = 0; i < _convertFilePaths.length; i++) {
+      if (!mounted) break;
+      final inputPath = _convertFilePaths[i];
+      setState(() => _convertCurrentIndex = i + 1);
+      String? outputPath;
+      if (outDir != null) {
+        final baseName = p.basenameWithoutExtension(inputPath);
+        final ext = p.extension(inputPath);
+        final newName = formatOutputFileName(baseName, ext, formula);
+        outputPath = p.join(outDir, newName);
+      } else if (_convertFilePaths.length == 1 && _outputPath != null) {
+        outputPath = _outputPath;
+      }
+      final result = await convertFileEncoding(
+        inputPath: inputPath,
+        sourceEncodingName: sourceName,
+        targetEncodingName: targetName,
+        outputPath: outputPath,
+        onProgress: (bytesRead, totalBytes, bytesWritten) {
+          if (!mounted) return;
+          setState(() {
+            _convertBytesRead = bytesRead;
+            _convertTotalBytes = totalBytes;
+            _convertBytesWritten = bytesWritten;
+          });
+        },
+      );
+      if (result.success && result.outputPath != null) {
+        outputPaths.add(result.outputPath!);
+      } else {
+        failures.add((inputPath: inputPath, errorMessage: result.errorMessage ?? '未知错误'));
+      }
+    }
+
     if (!mounted) return;
     setState(() {
       _convertRunning = false;
-      _convertResult = result;
+      _convertResult = _convertFilePaths.length == 1
+          ? (failures.isEmpty
+              ? EncodingConvertResult(success: true, outputPath: outputPaths.isNotEmpty ? outputPaths.single : null)
+              : EncodingConvertResult(success: false, errorMessage: failures.single.errorMessage))
+          : null;
+      _batchResult = _convertFilePaths.length > 1
+          ? BatchConvertResult(
+              successCount: outputPaths.length,
+              failCount: failures.length,
+              outputPaths: outputPaths,
+              failures: failures,
+            )
+          : null;
     });
-    if (result.success) {
-      _showSnack('转换完成，已写入: ${p.basename(result.outputPath!)}');
+    if (_convertFilePaths.length == 1) {
+      if (failures.isEmpty) {
+        _showSnack('转换完成，已写入: ${p.basename(outputPaths.single)}');
+      } else {
+        _showSnack(failures.single.errorMessage);
+      }
     } else {
-      _showSnack(result.errorMessage ?? '转换失败');
+      _showSnack('批量完成：成功 ${outputPaths.length} 个，失败 ${failures.length} 个');
     }
   }
 
@@ -177,6 +284,10 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
               if (_convertRunning) ...[
                 const SizedBox(height: 12),
                 _buildConvertProgressSection(),
+              ],
+              if (_batchResult != null) ...[
+                const SizedBox(height: 12),
+                _buildBatchResultSection(),
               ],
               if (_convertResult != null && !_convertResult!.success) ...[
                 const SizedBox(height: 12),
@@ -209,39 +320,60 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
             const SizedBox(height: 8),
             Row(
               children: [
-                Expanded(
-                  child: Text(
-                    _convertFilePath != null
-                        ? p.basename(_convertFilePath!)
-                        : '未选择文件',
-                    style: Theme.of(context).textTheme.bodyMedium,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
                 if (widget.selectedPathFromSplitTab != null) ...[
-                  const SizedBox(width: 8),
                   TextButton(
                     onPressed: _convertRunning ? null : _useSelectedFileForConvert,
                     child: const Text('使用切割页文件'),
                   ),
+                  const SizedBox(width: 8),
                 ],
                 FilledButton.tonalIcon(
                   onPressed: _convertRunning ? null : _pickConvertFile,
                   icon: const Icon(Icons.folder_open_outlined, size: 20),
                   label: const Text('选择文件'),
                 ),
+                const SizedBox(width: 8),
+                FilledButton.tonalIcon(
+                  onPressed: _convertRunning ? null : _pickConvertFilesBatch,
+                  icon: const Icon(Icons.folder_open, size: 20),
+                  label: const Text('选择多个文件'),
+                ),
               ],
             ),
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                '点「选择文件」先选所在文件夹（获得写入权限），再选具体文件，即可直接覆盖原文件。',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                maxLines: 2,
+            if (_convertFilePaths.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  '未选择文件。点「选择文件」先选所在文件夹（获得写入权限）再选文件；点「选择多个文件」可批量选。',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                  maxLines: 2,
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  _convertFilePaths.length == 1
+                      ? p.basename(_convertFilePaths.first)
+                      : '已选 ${_convertFilePaths.length} 个文件',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
               ),
-            ),
+            if (_convertFilePaths.length > 1)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 100),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: _convertFilePaths.length,
+                  itemBuilder: (context, i) => Text(
+                    p.basename(_convertFilePaths[i]),
+                    style: Theme.of(context).textTheme.bodySmall,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -256,43 +388,99 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '保存位置',
+              '输出方式',
               style: Theme.of(context).textTheme.titleSmall?.copyWith(
                     color: Theme.of(context).colorScheme.primary,
                   ),
             ),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _outputPath != null
-                        ? _outputPath!
-                        : '未选择（将直接覆盖原文件）',
-                    style: Theme.of(context).textTheme.bodyMedium,
-                    overflow: TextOverflow.ellipsis,
-                    maxLines: 2,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton.tonalIcon(
-                  onPressed: _convertRunning ? null : _pickOutputPath,
-                  icon: const Icon(Icons.save_outlined, size: 20),
-                  label: const Text('选择保存位置'),
-                ),
+            SegmentedButton<_OutputMode>(
+              segments: const [
+                ButtonSegment(value: _OutputMode.overwriteOriginal, label: Text('覆盖原文件'), icon: Icon(Icons.edit_note)),
+                ButtonSegment(value: _OutputMode.targetDirectory, label: Text('输出到目标目录'), icon: Icon(Icons.folder_outlined)),
               ],
+              selected: {_outputMode},
+              onSelectionChanged: _convertRunning
+                  ? null
+                  : (Set<_OutputMode> s) {
+                      setState(() => _outputMode = s.first);
+                    },
             ),
-            if (_outputPath == null && _convertFilePath != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  '未选时将覆盖原文件。若提示无写入权限：点「选择保存位置」→ 弹窗已预填原目录与文件名，直接点保存后再点「确认转换」即可覆盖。',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                  maxLines: 3,
-                ),
+            if (_outputMode == _OutputMode.overwriteOriginal) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _convertFilePaths.length == 1 && _outputPath != null
+                          ? _outputPath!
+                          : '未选保存位置时直接覆盖原文件（批量时逐个覆盖）',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 2,
+                    ),
+                  ),
+                  if (_convertFilePaths.length == 1) ...[
+                    const SizedBox(width: 8),
+                    FilledButton.tonalIcon(
+                      onPressed: _convertRunning ? null : _pickOutputPath,
+                      icon: const Icon(Icons.save_outlined, size: 20),
+                      label: const Text('选择保存位置'),
+                    ),
+                  ],
+                ],
               ),
+            ],
+            if (_outputMode == _OutputMode.targetDirectory) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _outputDir ?? '未选择目标目录',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 2,
+                    ),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: _convertRunning
+                        ? null
+                        : () async {
+                            final dir = await FilePicker.platform.getDirectoryPath(
+                              dialogTitle: '选择输出目标目录',
+                            );
+                            if (dir != null && dir.isNotEmpty) setState(() => _outputDir = dir);
+                          },
+                    icon: const Icon(Icons.folder_outlined, size: 20),
+                    label: const Text('选择目标目录'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _outputSubdirController,
+                decoration: const InputDecoration(
+                  labelText: '子目录名',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                  hintText: 'converted',
+                ),
+                enabled: !_convertRunning,
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _outputFormulaController,
+                decoration: const InputDecoration(
+                  labelText: '新文件名公式',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                  hintText: '{name}.converted{ext}',
+                  helperText: '{name}=原名不含扩展名 {ext}=扩展名',
+                ),
+                enabled: !_convertRunning,
+              ),
+            ],
           ],
         ),
       ),
@@ -352,13 +540,13 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
     return Row(
       children: [
         FilledButton.tonalIcon(
-          onPressed: _convertRunning || _convertFilePath == null ? null : _runPreview,
+          onPressed: _convertRunning || _convertFilePaths.isEmpty ? null : _runPreview,
           icon: const Icon(Icons.preview_outlined, size: 20),
           label: const Text('转换预览'),
         ),
         const SizedBox(width: 12),
         FilledButton.icon(
-          onPressed: _convertRunning || _convertFilePath == null ? null : _runConvert,
+          onPressed: _convertRunning || _convertFilePaths.isEmpty ? null : _runConvert,
           icon: _convertRunning
               ? SizedBox(
                   width: 20,
@@ -418,6 +606,9 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
   }
 
   Widget _buildConvertProgressSection() {
+    final total = _convertFilePaths.length;
+    final current = _convertCurrentIndex;
+    final currentFile = current > 0 && current <= total ? p.basename(_convertFilePaths[current - 1]) : '';
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -425,22 +616,78 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '进度',
+              total > 1 ? '进度（$current / $total）' : '进度',
               style: Theme.of(context).textTheme.titleSmall?.copyWith(
                     color: Theme.of(context).colorScheme.primary,
                   ),
             ),
+            if (total > 1 && currentFile.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  '当前: $currentFile',
+                  style: Theme.of(context).textTheme.bodySmall,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             const SizedBox(height: 8),
             LinearProgressIndicator(
-              value: _convertTotalBytes != null && _convertTotalBytes! > 0
-                  ? _convertBytesRead / _convertTotalBytes!
-                  : null,
+              value: total > 1
+                  ? (current - 1) / total + (_convertTotalBytes != null && _convertTotalBytes! > 0 ? (_convertBytesRead / _convertTotalBytes!) / total : 0)
+                  : (_convertTotalBytes != null && _convertTotalBytes! > 0 ? _convertBytesRead / _convertTotalBytes! : null),
             ),
             const SizedBox(height: 4),
             Text(
               '已读 ${(_convertBytesRead / 1024).toStringAsFixed(1)} KB · 已写 ${(_convertBytesWritten / 1024).toStringAsFixed(1)} KB',
               style: Theme.of(context).textTheme.bodySmall,
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBatchResultSection() {
+    final r = _batchResult!;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.check_circle_outline, color: Theme.of(context).colorScheme.primary, size: 20),
+                const SizedBox(width: 8),
+                Text(
+                  '批量完成：成功 ${r.successCount} 个，失败 ${r.failCount} 个',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                ),
+              ],
+            ),
+            if (r.failures.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text('失败项：', style: Theme.of(context).textTheme.labelSmall),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 120),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: r.failures.length,
+                  itemBuilder: (context, i) {
+                    final f = r.failures[i];
+                    return SelectableText(
+                      '${p.basename(f.inputPath)}: ${f.errorMessage}',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                      maxLines: 2,
+                    );
+                  },
+                ),
+              ),
+            ],
           ],
         ),
       ),
