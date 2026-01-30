@@ -242,41 +242,60 @@ Future<EncodingConvertResult> convertFileEncoding({
   final targetEntry = _getEntryByName(targetEncodingName);
   final carrySize = sourceEntry.maxBytesPerChar;
   try {
-    var bytesRead = 0;
-    var bytesWritten = 0;
-    List<int> carry = [];
-    final sink = File(outPath).openWrite();
-    await for (final chunk in file.openRead()) {
-      final withCarry = [...carry, ...chunk];
-      final decodeEnd = withCarry.length - carrySize;
-      if (decodeEnd <= 0) {
-        carry = withCarry;
+    // 先 await 打开输出文件，使 PathAccessException 在本次 try 内抛出并被捕获（openWrite 的打开是异步的会漏掉）
+    final outFile = await File(outPath).open(mode: FileMode.write);
+    try {
+      var bytesRead = 0;
+      var bytesWritten = 0;
+      List<int> carry = [];
+      await for (final chunk in file.openRead()) {
+        final withCarry = [...carry, ...chunk];
+        final decodeEnd = withCarry.length - carrySize;
+        if (decodeEnd <= 0) {
+          carry = withCarry;
+          bytesRead += chunk.length;
+          onProgress?.call(bytesRead, totalBytes, bytesWritten);
+          continue;
+        }
+        final toDecode = withCarry.sublist(0, decodeEnd);
+        carry = withCarry.sublist(decodeEnd);
         bytesRead += chunk.length;
+        final decoded = sourceEntry.decodeBytes(toDecode);
+        final encoded = targetEntry.encodeString(decoded);
+        await outFile.writeFrom(encoded);
+        bytesWritten += encoded.length;
         onProgress?.call(bytesRead, totalBytes, bytesWritten);
-        continue;
       }
-      final toDecode = withCarry.sublist(0, decodeEnd);
-      carry = withCarry.sublist(decodeEnd);
-      bytesRead += chunk.length;
-      final decoded = sourceEntry.decodeBytes(toDecode);
-      final encoded = targetEntry.encodeString(decoded);
-      sink.add(encoded);
-      bytesWritten += encoded.length;
-      onProgress?.call(bytesRead, totalBytes, bytesWritten);
+      if (carry.isNotEmpty) {
+        final decoded = sourceEntry.decodeBytes(carry);
+        final encoded = targetEntry.encodeString(decoded);
+        await outFile.writeFrom(encoded);
+        bytesWritten += encoded.length;
+      }
+      return EncodingConvertResult(
+        success: true,
+        outputPath: outPath,
+        bytesRead: bytesRead,
+        bytesWritten: bytesWritten,
+      );
+    } finally {
+      await outFile.close();
     }
-    if (carry.isNotEmpty) {
-      final decoded = sourceEntry.decodeBytes(carry);
-      final encoded = targetEntry.encodeString(decoded);
-      sink.add(encoded);
-      bytesWritten += encoded.length;
-    }
-    await sink.flush();
-    await sink.close();
+  } on PathAccessException catch (e) {
     return EncodingConvertResult(
-      success: true,
-      outputPath: outPath,
-      bytesRead: bytesRead,
-      bytesWritten: bytesWritten,
+      success: false,
+      errorMessage: '无写入权限 (${e.message})。请通过「选择保存位置」指定可写路径（macOS 需通过保存对话框授权）。',
+    );
+  } on FileSystemException catch (e) {
+    if (e.osError?.errorCode == 1) {
+      return EncodingConvertResult(
+        success: false,
+        errorMessage: '无写入权限 (Operation not permitted)。请通过「选择保存位置」指定可写路径（macOS 需通过保存对话框授权）。',
+      );
+    }
+    return EncodingConvertResult(
+      success: false,
+      errorMessage: '${e.message}${e.osError != null ? " (errno ${e.osError!.errorCode})" : ""}',
     );
   } catch (e, st) {
     return EncodingConvertResult(

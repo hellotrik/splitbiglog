@@ -17,6 +17,8 @@ class EncodingConvertTabPage extends StatefulWidget {
 
 class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
   String? _convertFilePath;
+  /// 用户通过「选择保存位置」选定的输出路径，避免 macOS 无写入权限
+  String? _outputPath;
   String _sourceEncodingDisplay = 'UTF-8';
   String _targetEncodingDisplay = 'GBK / GB2312';
   EncodingPreviewResult? _previewResult;
@@ -44,10 +46,31 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
     if (path == null || path.isEmpty) return;
     setState(() {
       _convertFilePath = path;
+      _outputPath = null;
       _previewResult = null;
       _convertResult = null;
     });
     _showSnack('已选择: ${p.basename(path)}');
+  }
+
+  /// 通过保存对话框选择输出路径，macOS 下可授权写入权限
+  Future<void> _pickOutputPath() async {
+    if (_convertFilePath == null) {
+      _showSnack('请先选择要转换的文件');
+      return;
+    }
+    final suggestedName =
+        '${p.basenameWithoutExtension(_convertFilePath!)}.converted${p.extension(_convertFilePath!)}';
+    final path = await FilePicker.platform.saveFile(
+      dialogTitle: '选择转换后文件的保存位置',
+      fileName: suggestedName,
+    );
+    if (path == null || path.isEmpty) return;
+    setState(() {
+      _outputPath = path;
+      _convertResult = null;
+    });
+    _showSnack('保存位置: ${p.basename(path)}');
   }
 
   void _useSelectedFileForConvert() {
@@ -97,6 +120,7 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
       inputPath: _convertFilePath!,
       sourceEncodingName: getEncodingNameByDisplayName(_sourceEncodingDisplay),
       targetEncodingName: getEncodingNameByDisplayName(_targetEncodingDisplay),
+      outputPath: _outputPath,
       onProgress: (bytesRead, totalBytes, bytesWritten) {
         if (!mounted) return;
         setState(() {
@@ -129,6 +153,8 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _buildFileSection(),
+              const SizedBox(height: 16),
+              _buildOutputSection(),
               const SizedBox(height: 16),
               _buildEncodingSection(),
               const SizedBox(height: 12),
@@ -192,6 +218,46 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
                   onPressed: _convertRunning ? null : _pickConvertFile,
                   icon: const Icon(Icons.folder_open_outlined, size: 20),
                   label: const Text('选择文件'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOutputSection() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '保存位置',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _outputPath != null
+                        ? _outputPath!
+                        : '未选择（将保存到源文件同目录，macOS 下建议选择以授权写入）',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 2,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.tonalIcon(
+                  onPressed: _convertRunning ? null : _pickOutputPath,
+                  icon: const Icon(Icons.save_outlined, size: 20),
+                  label: const Text('选择保存位置'),
                 ),
               ],
             ),
