@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../services/encoding_convert_service.dart';
+import '../utils/last_directory.dart';
 
 /// 输出模式：覆盖原文件 或 输出到目标目录（子目录+文件名公式）
 enum _OutputMode { overwriteOriginal, targetDirectory }
@@ -58,8 +59,10 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
   Future<void> _pickConvertFile() async {
     final dir = await FilePicker.platform.getDirectoryPath(
       dialogTitle: '选择要转换的文件所在文件夹（选完后将获得该文件夹读写权限，可直接覆盖）',
+      initialDirectory: lastDirectoryForFilePick,
     );
     if (dir == null || dir.isEmpty) return;
+    updateLastDirectoryFromDir(dir);
     final result = await FilePicker.platform.pickFiles(
       type: FileType.any,
       withData: false,
@@ -69,6 +72,7 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
     );
     final path = result?.files.singleOrNull?.path;
     if (path == null || path.isEmpty) return;
+    updateLastDirectoryFromFile(path);
     setState(() {
       _convertFilePaths = [path];
       _outputPath = null;
@@ -83,8 +87,10 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
   Future<void> _pickConvertFilesBatch() async {
     final dir = await FilePicker.platform.getDirectoryPath(
       dialogTitle: '选择要转换的文件所在文件夹（选完后将获得该文件夹读写权限）',
+      initialDirectory: lastDirectoryForFilePick,
     );
     if (dir == null || dir.isEmpty) return;
+    updateLastDirectoryFromDir(dir);
     final result = await FilePicker.platform.pickFiles(
       type: FileType.any,
       withData: false,
@@ -94,6 +100,7 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
     );
     final paths = result?.files.map((e) => e.path).where((path) => path != null && path.isNotEmpty).cast<String>().toList() ?? [];
     if (paths.isEmpty) return;
+    if (paths.isNotEmpty) updateLastDirectoryFromFile(paths.first);
     setState(() {
       _convertFilePaths = paths;
       _outputPath = null;
@@ -111,7 +118,7 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
       return;
     }
     final firstPath = _convertFilePaths.first;
-    final initialDir = p.dirname(firstPath);
+    final initialDir = lastDirectoryForFilePick ?? p.dirname(firstPath);
     final suggestedName = _outputPath == null
         ? p.basename(firstPath)
         : '${p.basenameWithoutExtension(firstPath)}.converted${p.extension(firstPath)}';
@@ -123,6 +130,7 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
       initialDirectory: initialDir,
     );
     if (path == null || path.isEmpty) return;
+    updateLastDirectoryFromFile(path);
     setState(() {
       _outputPath = path;
       _convertResult = null;
@@ -449,8 +457,12 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
                         : () async {
                             final dir = await FilePicker.platform.getDirectoryPath(
                               dialogTitle: '选择输出目标目录',
+                              initialDirectory: lastDirectoryForFilePick,
                             );
-                            if (dir != null && dir.isNotEmpty) setState(() => _outputDir = dir);
+                            if (dir != null && dir.isNotEmpty) {
+                              updateLastDirectoryFromDir(dir);
+                              setState(() => _outputDir = dir);
+                            }
                           },
                     icon: const Icon(Icons.folder_outlined, size: 20),
                     label: const Text('选择目标目录'),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../services/log_split_service.dart';
+import '../utils/last_directory.dart';
 
 /// 大日志切割页：选择文件、输出目录、切割方式与参数、执行并展示进度与结果
 class SplitTabPage extends StatefulWidget {
@@ -55,6 +56,7 @@ class _SplitTabPageState extends State<SplitTabPage> {
       withData: false,
       allowMultiple: false,
       dialogTitle: '选择要切割的日志文件',
+      initialDirectory: lastDirectoryForFilePick,
     );
     final path = result?.files.singleOrNull?.path;
     if (path == null || path.isEmpty) {
@@ -63,6 +65,7 @@ class _SplitTabPageState extends State<SplitTabPage> {
       }
       return;
     }
+    updateLastDirectoryFromFile(path);
     setState(() {
       _selectedPath = path;
       _result = null;
@@ -74,8 +77,10 @@ class _SplitTabPageState extends State<SplitTabPage> {
   Future<void> _pickOutputDir() async {
     final path = await FilePicker.platform.getDirectoryPath(
       dialogTitle: '选择切割后的文件保存位置',
+      initialDirectory: lastDirectoryForFilePick,
     );
     if (path == null || path.isEmpty) return;
+    updateLastDirectoryFromDir(path);
     setState(() => _outputDir = path);
     _showSnack('输出目录: ${p.basename(path)}');
   }
