@@ -1,0 +1,39 @@
+# 在 GitHub 提供的 Windows 机器上构建 Flutter Windows 版，无需本机安装 Flutter/VS。
+# 产物：build/windows/x64/runner/Release/ 打成 zip 作为 Artifact，可下载后直接解压运行。
+name: Build Windows
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:   # 允许在 Actions 页手动触发
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 安装 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: 拉取依赖
+        run: flutter pub get
+
+      - name: 构建 Windows Release
+        run: flutter build windows --release
+
+      - name: 打包 Release 目录
+        run: |
+          $dir = "build\windows\x64\runner\Release"
+          Compress-Archive -Path "$dir\*" -DestinationPath splitbiglog-windows.zip
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: splitbiglog-windows
+          path: splitbiglog-windows.zip
