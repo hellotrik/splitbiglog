@@ -46,7 +46,16 @@ class _SplitTabPageState extends State<SplitTabPage> {
 
   void _showSnack(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating),
+      SnackBar(
+        content: Text(msg, maxLines: 2, overflow: TextOverflow.ellipsis),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+        margin: const EdgeInsets.only(bottom: 24, left: 24, right: 24),
+        action: SnackBarAction(
+          label: '关闭',
+          onPressed: () => ScaffoldMessenger.of(context).hideCurrentSnackBar(),
+        ),
+      ),
     );
   }
 
@@ -247,14 +256,7 @@ class _SplitTabPageState extends State<SplitTabPage> {
               ],
             ),
             if (_outputDir != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                '子目录名（分片保存到该子目录下，避免与文件夹内旧文件混在一起）',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-              ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 10),
               TextField(
                 controller: _splitOutSubdirController,
                 decoration: const InputDecoration(

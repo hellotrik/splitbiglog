@@ -51,7 +51,16 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
 
   void _showSnack(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating),
+      SnackBar(
+        content: Text(msg, maxLines: 2, overflow: TextOverflow.ellipsis),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+        margin: const EdgeInsets.only(bottom: 24, left: 24, right: 24),
+        action: SnackBarAction(
+          label: '关闭',
+          onPressed: () => ScaffoldMessenger.of(context).hideCurrentSnackBar(),
+        ),
+      ),
     );
   }
 
@@ -80,7 +89,7 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
       _convertResult = null;
       _batchResult = null;
     });
-    _showSnack('已选择: ${p.basename(path)}（已获该文件夹写入权限，可直接覆盖）');
+    _showSnack('已选择: ${p.basename(path)}');
   }
 
   /// 先选所在文件夹（获得读写权限），再选多个文件，支持批量转换
@@ -350,13 +359,13 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
             ),
             if (_convertFilePaths.isEmpty)
               Padding(
-                padding: const EdgeInsets.only(top: 6),
+                padding: const EdgeInsets.only(top: 4),
                 child: Text(
-                  '未选择文件。点「选择文件」先选所在文件夹（获得写入权限）再选文件；点「选择多个文件」可批量选。',
+                  '先选文件夹获写入权限，再选单个或批量文件。',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
-                  maxLines: 2,
+                  maxLines: 1,
                 ),
               )
             else
@@ -422,7 +431,7 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
                     child: Text(
                       _convertFilePaths.length == 1 && _outputPath != null
                           ? _outputPath!
-                          : '未选保存位置时直接覆盖原文件（批量时逐个覆盖）',
+                          : '未选则覆盖原文件',
                       style: Theme.of(context).textTheme.bodyMedium,
                       overflow: TextOverflow.ellipsis,
                       maxLines: 2,
@@ -488,7 +497,7 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
                   border: OutlineInputBorder(),
                   isDense: true,
                   hintText: '{name}.converted{ext}',
-                  helperText: '{name}=原名不含扩展名 {ext}=扩展名',
+                  helperText: '{name} 原名 {ext} 扩展名',
                 ),
                 enabled: !_convertRunning,
               ),
