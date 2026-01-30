@@ -19,8 +19,8 @@ class _EncodingConvertTabPageState extends State<EncodingConvertTabPage> {
   String? _convertFilePath;
   /// 用户通过「选择保存位置」选定的输出路径，避免 macOS 无写入权限
   String? _outputPath;
-  String _sourceEncodingDisplay = 'UTF-8';
-  String _targetEncodingDisplay = 'GBK / GB2312';
+  String _sourceEncodingDisplay = 'GBK / GB2312';
+  String _targetEncodingDisplay = 'UTF-8';
   EncodingPreviewResult? _previewResult;
   bool _convertRunning = false;
   int _convertBytesRead = 0;
