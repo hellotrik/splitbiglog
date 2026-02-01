@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 
+import 'data_pwd_crypto_tab_page.dart';
 import 'encoding_convert_tab_page.dart';
 import 'split_tab_page.dart';
 
-/// 主页：Tab 切换「大日志切割」与「文本编码转换」
+/// 主页：Tab 切换「大日志切割」「文本编码转换」「数据库密码加解密」
 /// 切割页选中的文件路径会传给编码转换页，供「使用切割页文件」使用
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -21,7 +22,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
   }
 
   @override
@@ -41,6 +42,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           tabs: const [
             Tab(icon: Icon(Icons.call_split), text: '大日志切割'),
             Tab(icon: Icon(Icons.translate), text: '文本编码转换'),
+            Tab(icon: Icon(Icons.lock_outline), text: '密码加解密'),
           ],
         ),
       ),
@@ -53,6 +55,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
             },
           ),
           EncodingConvertTabPage(selectedPathFromSplitTab: _selectedPathFromSplitTab),
+          const DataPwdCryptoTabPage(),
         ],
       ),
     );
